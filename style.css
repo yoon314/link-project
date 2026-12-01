@@ -1,0 +1,287 @@
+/* 기본 색상과 본문 */
+:root {
+  color-scheme: light;
+  --ink: #251c3b;
+  --surface: #fff;
+  --field: #fdfcff;
+  --muted: #5c526e;
+  --accent: #5132ba;
+  --action: #583ad6;
+  --line: #ddd5ef;
+  --content-width: 44rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at top left, #e8efff 0%, transparent 57%),
+    radial-gradient(ellipse at bottom right, #ebe1ff 0%, transparent 61%),
+    #f9f7ff;
+  background-attachment: fixed;
+  color: var(--ink);
+  font-family: Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-size: 1rem;
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.35;
+}
+
+h1 {
+  margin: 0.35rem 0 1.5rem;
+  font-size: clamp(2rem, 6vw, 3.25rem);
+  font-weight: 850;
+  letter-spacing: -0.045em;
+}
+
+h2 {
+  margin-bottom: 1.25rem;
+  font-size: 1.4rem;
+}
+
+h3 {
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0.5rem 0 1rem;
+  color: var(--muted);
+}
+
+small,
+a {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+small {
+  font-size: 0.95rem;
+}
+
+a {
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 상단 바와 본문 카드 */
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.4rem max(1rem, calc((100% - var(--content-width)) / 2));
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+
+header::before {
+  content: "";
+  flex: 0 0 1.55rem;
+  height: 1.05rem;
+  border: 0.32rem solid;
+  border-color: #c2afff #c2afff #6242dd #6242dd;
+  border-radius: 50%;
+  box-shadow: 0 0.2rem #d6c9f5;
+  transform: rotate(-36deg);
+}
+
+header span {
+  color: var(--muted);
+}
+
+header b {
+  color: var(--ink);
+  font-size: 1.6rem;
+  font-weight: 900;
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+
+main {
+  width: min(var(--content-width), calc(100% - 2rem));
+  margin: clamp(2rem, 5vw, 3rem) auto 4rem;
+}
+
+section,
+.metrics,
+ol li {
+  margin-bottom: 1rem;
+  padding: clamp(1rem, 4vw, 1.75rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: 0 0.25rem 0.9rem #3c246409;
+}
+
+article + article {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+article p {
+  margin: 0.35rem 0 0;
+}
+
+code {
+  font-size: 1rem;
+}
+
+/* 투자금 현황 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  background: linear-gradient(130deg, #e9e0ff, #f8f5ff 75%);
+  border-color: #d7c8fa;
+}
+
+.metrics strong {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--accent);
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+p[role="status"] {
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--accent);
+  background: #eee7ff;
+  color: var(--ink);
+}
+
+/* 입장 및 투자 양식 */
+label {
+  display: block;
+  margin-bottom: 1.25rem;
+  font-weight: 700;
+}
+
+input:not([type="checkbox"]),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #9283af;
+  border-radius: 0.5rem;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #6c6080;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--action);
+}
+
+textarea {
+  resize: vertical;
+}
+
+button {
+  min-height: 2.75rem;
+  padding: 0.7rem 1.4rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--action);
+  color: white;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #6345e4;
+}
+
+/* 최종 순위 */
+ol {
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+ol li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+}
+
+ol li strong {
+  color: var(--accent);
+}
+
+ol li b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 좁은 화면에서는 긴 금액에 한 줄을 배정한다. */
+@media (max-width: 36rem) {
+  .metrics {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .metrics > div + div {
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+  }
+
+  ol li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  ol li b {
+    grid-column: 2;
+  }
+
+  button {
+    width: 100%;
+  }
+}
+
+/* 브라우저 새로고침 */
+header .refresh {
+  flex: 0 0 auto;
+  width: auto;
+  margin-left: auto;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+header .refresh:hover {
+  background: #eee7ff;
+}
+
+@media (max-width: 30rem) {
+  header {
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+}
