@@ -88,27 +88,28 @@ header {
   background: #fff;
 }
 
-header::before {
-  content: "";
-  flex: 0 0 1.55rem;
-  height: 1.05rem;
-  border: 0.32rem solid;
-  border-color: #c2afff #c2afff #6242dd #6242dd;
-  border-radius: 50%;
-  box-shadow: 0 0.2rem #d6c9f5;
-  transform: rotate(-36deg);
+.link-logo {
+  display: block;
+  flex: none;
+  width: 2.5rem;
+  height: auto;
+  border-radius: 0.45rem;
 }
 
 header span {
   color: var(--muted);
 }
 
-header b {
+header b,
+.welcome h1 {
   color: var(--ink);
-  font-size: 1.6rem;
   font-weight: 900;
   letter-spacing: -0.055em;
   line-height: 1;
+}
+
+header b {
+  font-size: 1.6rem;
 }
 
 main {
@@ -135,6 +136,10 @@ article + article {
 
 article p {
   margin: 0.35rem 0 0;
+}
+
+form[action="/update-rate"] + form[action="/reset-club"] {
+  margin-top: 2rem;
 }
 
 code {
@@ -284,4 +289,74 @@ header .refresh:hover {
     gap: 0.6rem;
     flex-wrap: wrap;
   }
+}
+
+/* 행사 시작 화면 */
+.welcome {
+  padding: clamp(1.25rem, 6vw, 3.5rem);
+  background: linear-gradient(145deg, #fff 30%, #f1eaff);
+  text-align: center;
+}
+
+.welcome h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.3em 0.45em;
+  margin: 0;
+  font-size: clamp(2rem, 6.7vw, 4.2rem);
+}
+
+.welcome .link-logo {
+  width: clamp(3.25rem, 12vw, 6rem);
+  border-radius: 0.75rem;
+}
+
+.welcome-subtitle {
+  margin: 0.75rem 0 2rem;
+  font-weight: 700;
+}
+
+.welcome-guide {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  text-align: left;
+}
+
+.welcome-guide summary {
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.welcome-guide ol {
+  margin: 0.75rem 0 0;
+  padding-left: 1.6rem;
+  list-style: decimal;
+}
+
+.welcome-guide ol li {
+  display: list-item;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.welcome-start {
+  display: inline-block;
+  padding: 0.8rem 1.5rem;
+  border-radius: 0.6rem;
+  background: var(--action);
+  color: white;
+  text-decoration: none;
+}
+
+.welcome-start:hover {
+  background: var(--accent);
 }

@@ -12,10 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from assessment import assess_projects
+from assessment import MAX_RETURN_RATE, assess_projects
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "event.sqlite3"
+DEFAULT_BUDGET = 10_000_000
 
 
 def load_env(path):
@@ -58,7 +59,7 @@ def page(body, state=None):
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">{watch_script}
     <link rel="stylesheet" href="/style.css"><title>링크 | 동아리 모의투자</title></head>
-    <body data-state="{esc(state or '')}"><header><b>LINK</b><span>동아리 모의투자</span><button class="refresh" type="button" onclick="location.reload()">새로고침</button></header><main>{body}</main></body></html>'''
+    <body data-state="{esc(state or '')}"><header><img class="link-logo" src="/link-logo.png" alt="" width="496" height="456"><b>LINK</b><span>동아리 모의투자</span><button class="refresh" type="button" onclick="location.reload()">새로고침</button></header><main>{body}</main></body></html>'''
 
 
 def initialize(db):
@@ -71,16 +72,34 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS investment(ticket TEXT PRIMARY KEY, sender INTEGER NOT NULL,
             recipient INTEGER NOT NULL, amount INTEGER NOT NULL CHECK(amount>0 AND sender<>recipient));
     """)
+    db.execute('BEGIN IMMEDIATE')
     if 'round_id' not in {row[1] for row in db.execute('PRAGMA table_info(event)')}:
         db.execute('ALTER TABLE event ADD COLUMN round_id INTEGER NOT NULL DEFAULT 1')
     if 'rate' not in {row[1] for row in db.execute('PRAGMA table_info(club)')}:
-        db.execute('ALTER TABLE club ADD COLUMN rate INTEGER CHECK(rate BETWEEN 1 AND 100)')
+        db.execute(f'ALTER TABLE club ADD COLUMN rate INTEGER CHECK(rate BETWEEN 1 AND {MAX_RETURN_RATE})')
     if 'introduction' not in {row[1] for row in db.execute('PRAGMA table_info(club)')}:
         db.execute("ALTER TABLE club ADD COLUMN introduction TEXT NOT NULL DEFAULT ''")
+    club_schema = db.execute("SELECT sql FROM sqlite_master WHERE name='club'").fetchone()[0]
+    if any(f'rate BETWEEN {minimum} AND 100)' in club_schema for minimum in (0, 1)):
+        # SQLite requires rebuilding the table to change a CHECK constraint.
+        db.execute(f"""
+            CREATE TABLE club_new(
+                id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+                project TEXT NOT NULL, code TEXT UNIQUE NOT NULL,
+                rate INTEGER CHECK(rate BETWEEN 0 AND {MAX_RETURN_RATE}),
+                introduction TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        db.execute("""
+            INSERT INTO club_new(id,name,project,code,rate,introduction)
+            SELECT id,name,project,code,rate,introduction FROM club
+        """)
+        db.execute('DROP TABLE club')
+        db.execute('ALTER TABLE club_new RENAME TO club')
     db.commit()
     if not db.execute("SELECT 1 FROM event").fetchone():
         admin = secrets.token_urlsafe(15)
-        db.execute("INSERT INTO event(id,admin,phase,budget) VALUES(1,?,'setup',0)", (admin,))
+        db.execute("INSERT INTO event(id,admin,phase,budget) VALUES(1,?,'setup',?)", (admin, DEFAULT_BUDGET))
         db.commit()
 
 
@@ -130,7 +149,7 @@ CLUB_ACCOUNTS = f"""
 
 
 def club_scores(db):
-    return db.execute(f"SELECT name, assets, profit FROM ({CLUB_ACCOUNTS}) ORDER BY name").fetchall()
+    return db.execute(f"SELECT name, assets, principal, profit FROM ({CLUB_ACCOUNTS}) ORDER BY name").fetchall()
 
 
 def ranking_list(rows, final=False):
@@ -150,7 +169,7 @@ def ranking_list(rows, final=False):
 
 
 def combined_ranking(scores, final=False):
-    totals = [(name, assets + profit) for name, assets, profit in scores]
+    totals = [(name, assets + principal + profit) for name, assets, principal, profit in scores]
     return ranking_list(totals, final=final)
 
 
@@ -172,6 +191,24 @@ def received_history(db, recipient):
     return card('받은 투자 내역', entries or '<p>아직 받은 투자가 없습니다.</p>')
 
 
+def welcome_screen(budget):
+    return f'''
+        <section class="welcome">
+            <h1><img class="link-logo" src="/link-logo.png" alt="" width="496" height="456"><span>LINK Demo Day</span></h1>
+            <p class="welcome-subtitle">동아리 모의투자</p>
+            <details class="welcome-guide">
+                <summary>행사 안내문</summary>
+                <ol>
+                    <li>처음 참가하는 팀은 동아리 이름과 프로젝트 소개를 입력하고 입장 코드를 직접 정하세요. 이미 가입했다면 입장 코드를 입력하세요.</li>
+                    <li>팀마다 초기 투자금 {money(budget)}이 주어집니다. 투자할 동아리와 금액을 선택해 투자를 진행하세요.</li>
+                    <li>행사가 끝나면 남은 잔액, 보낸 투자 원금, 투자 순이익을 더해 최종 순위를 정합니다.</li>
+                </ol>
+            </details>
+            <a class="welcome-start" href="/login">모의투자 시작하기</a>
+        </section>
+    '''
+
+
 def entry_screen(phase, round_id):
     body = '<h1>모의투자 입장</h1>' + card('입장 코드', entry_form())
     if phase == 'live':
@@ -185,16 +222,27 @@ def introduction_form(name, round_id, draft='', signup=False):
         fields += (
             '<label>동아리 이름<input name="name" maxlength="80" required '
             f'value="{esc(name)}"></label>'
+            '<label>입장 코드 (직접 정하는 코드)<input type="password" name="code" maxlength="80" '
+            'autocomplete="new-password" required></label>'
         )
     fields += (
         '<label>우리 동아리 프로젝트 소개<textarea name="introduction" rows="6" maxlength="3000" required '
         'placeholder="동아리와 메인 프로젝트를 소개해 주세요.">'
         f'{esc(draft)}</textarea></label><p>등록한 소개는 이후에도 같은 코드로 사용합니다.</p>'
     )
-    fields += '<p>작성한 소개를 OpenAI로 보내 문제 인식, 아이템의 적합성, 시장 조사, 기존 대안과의 차별성을 평가합니다.</p>'
+    fields += '<p>작성한 소개를 OpenAI로 보내 문제 인식, 아이템의 적합성, 시장 조사, 차별성, 실현 가능성을 평가합니다. 이미 구현한 기능이 있으면 소개에 적어 주세요.</p>'
     if signup:
         return card('동아리 회원가입', form('signup', fields, '가입하고 입장'))
     return f'<h1>{esc(name)}</h1>' + card('첫 입장', form('introduce', fields, '소개 등록하고 입장'))
+
+
+def check_signup_availability(db, name, code, admin):
+    if db.execute('SELECT 1 FROM club WHERE name=? COLLATE NOCASE', (name,)).fetchone():
+        raise ValueError('이미 등록된 동아리 이름입니다. 입장 코드를 사용해 주세요.')
+    if secrets.compare_digest(digest(code), digest(admin)) or db.execute(
+        'SELECT 1 FROM club WHERE code=?', (code,)
+    ).fetchone():
+        raise ValueError('다른 입장 코드를 입력해 주세요.')
 
 
 def dashboard(db, club, budget, round_id):
@@ -202,41 +250,40 @@ def dashboard(db, club, budget, round_id):
     assets, received, principal = db.execute(
         f"SELECT assets, received, principal FROM ({CLUB_ACCOUNTS}) WHERE id=?", (cid,)
     ).fetchone()
-    items = db.execute("SELECT id,name,project,introduction FROM club WHERE id<>? AND introduction<>'' ORDER BY name", (cid,)).fetchall()
-    choices = ''.join(f'<option value="{i}">{esc(n)}</option>' for i, n, _, _ in items)
+    items = db.execute("SELECT id,name FROM club WHERE id<>? AND introduction<>'' ORDER BY name", (cid,)).fetchall()
+    choices = ''.join(f'<option value="{i}">{esc(n)}</option>' for i, n in items)
     fields = round_field(round_id) + f'''<input type="hidden" name="ticket" value="{secrets.token_hex(16)}">
         <label>투자할 동아리<select name="recipient" required><option value="">동아리 선택</option>{choices}</select></label>
         <label>투자 금액 (원)<input type="number" inputmode="numeric" name="amount" min="1" max="{assets}" list="amounts" required></label>
         <datalist id="amounts">{''.join(f'<option value="{n}">' for n in (100,1000,5000,10000,50000) if n <= assets)}</datalist>'''
-    projects = ''.join(
-        f'<article><h3>{esc(n)}</h3><p>{esc(intro)}</p>'
-        + (f'<p>프로젝트 · {esc(project)}</p>' if project != intro else '') + '</article>'
-        for _, n, project, intro in items
-    )
     invest_form = form('invest', fields, '투자하기') if assets > 0 else '투자할 수 있는 잔액이 없습니다.'
     if not items:
         invest_form = '다른 동아리가 소개를 등록하면 투자할 수 있습니다.'
     return f'''<small>투자 진행 중</small><h1>{esc(name)}</h1>
         <section><h2>우리 동아리 프로젝트 소개</h2><p>{esc(introduction)}</p>
-        <p>다음 입장에 사용할 코드 <code>{esc(code)}</code></p></section>
-        <div class="metrics"><div><span>자산 (투자 가능 잔액)</span><strong>{money(assets)}</strong></div>
+        <details><summary>입장 비번</summary><p><code>{esc(code)}</code></p></details></section>
+        <div class="metrics"><div><span>투자 가능 잔액</span><strong>{money(assets)}</strong></div>
         <div><span>받은 투자금</span><strong>{money(received)}</strong></div></div>
         <section><h2>내 투자 현황</h2>
         <p>초기 자금 {money(budget)}</p>
         <p>보낸 투자금 {money(principal)}</p>
-        <p>자산은 초기 자금에 받은 투자금을 더하고 보낸 투자금을 뺀 잔액입니다.</p>
-        </section>''' + received_history(db, cid) + card('모의투자', invest_form) + (card('참여 동아리 프로젝트', projects) if projects else '')
+        <p>투자하면 잔액이 줄어듭니다. 최종 순위에는 잔액, 보낸 투자 원금, 투자 순이익이 모두 반영됩니다.</p>
+        </section>''' + received_history(db, cid) + card('모의투자', invest_form)
 
 
 def admin_screen(db, phase, round_id):
     if phase == 'setup':
-        return card('행사 준비', form('start', '''<label>동아리당 투자금 (원)<input name="budget" type="number" min="1" max="1000000000" required></label>
+        return card('행사 준비', form('start', f'''<label>동아리당 투자금 (원)<input name="budget" type="number" min="1" max="1000000000" value="{DEFAULT_BUDGET}" required></label>
             <p>행사를 시작하면 각 동아리가 이름과 프로젝트 소개를 입력해 가입할 수 있습니다.</p>''', '행사 시작'))
     scores = club_scores(db)
-    standings = card('최종 순위 미리보기', '<p>현재 자산과 투자 이익을 더한 순위입니다.</p>' + combined_ranking(scores))
-    standings += card('자산 순위', ranking_list([(name, assets) for name, assets, _ in scores]))
-    standings += card('투자 이익 순위', ranking_list([(name, profit) for name, _, profit in scores]))
+    standings = card('최종 순위 미리보기', '<p>현재 자산에 투자 원금과 순이익을 더한 순위입니다.</p>' + combined_ranking(scores))
+    standings += card('자산 순위', ranking_list([(name, assets) for name, assets, _, _ in scores]))
+    standings += card('투자 이익 순위', ranking_list([(name, profit) for name, _, _, profit in scores]))
     return standings + card('동아리로 입장', entry_form()) + card('행사 종료', form('finish', round_field(round_id) + '<label><input type="checkbox" required name="confirm" value="yes"> 투자를 마감하고 최종 순위를 공개합니다.</label>', '종료 및 결과 공개'))
+
+
+class EventServer(ThreadingHTTPServer):
+    request_queue_size = 256
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -267,15 +314,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == '/welcome':
+            with closing(sqlite3.connect(DB)) as db:
+                budget = db.execute('SELECT budget FROM event').fetchone()[0]
+            self.reply(200, page(welcome_screen(budget)))
+            return
         if path == '/login':
             with closing(sqlite3.connect(DB)) as db:
                 phase, round_id = db.execute('SELECT phase,round_id FROM event').fetchone()
             self.reply(200, page(entry_screen(phase, round_id)))
             return
-        if path == '/style.css':
-            data = (ROOT / 'style.css').read_bytes()
+        if path in ('/style.css', '/link-logo.png'):
+            data = (ROOT / path[1:]).read_bytes()
             self.send_response(200)
-            self.send_header('Content-Type', 'text/css; charset=utf-8')
+            content_type = 'text/css; charset=utf-8' if path == '/style.css' else 'image/png'
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
             return
@@ -302,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             elif club:
                 body = dashboard(db, club, budget, round_id)
             else:
-                body = entry_screen(phase, round_id)
+                body = welcome_screen(budget)
             if self.path == '/?invested' and club:
                 body = '<p role="status">투자가 반영되었습니다.</p>' + body
             if manager and phase in ('live', 'ended'):
@@ -317,13 +371,23 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         status = f'{rate}%'
                     description = f'<p>{esc(introduction)}</p>' if introduction else ''
-                    reset_fields = round_field(round_id) + (
-                        f'<input type="hidden" name="club_id" value="{club_id}">'
+                    club_fields = round_field(round_id) + f'<input type="hidden" name="club_id" value="{club_id}">'
+                    adjustment = ''
+                    if phase == 'live' and introduction and project == introduction and rate is not None:
+                        rate_fields = club_fields + (
+                            f'<label>{esc(name)} 수익률 (%)<input name="rate" type="number" '
+                            f'min="1" max="{MAX_RETURN_RATE}" step="1" value="{rate}" required></label>'
+                        )
+                        adjustment = form('update-rate', rate_fields, '수익률 저장')
+                    reset_fields = club_fields + (
                         '<label><input type="checkbox" name="confirm" value="yes" required> '
-                        f'{esc(name)}의 소개와 수익률을 지우고, 주고받은 투자를 취소합니다.</label>'
+                        f'{esc(name)}의 계정, 소개, 수익률을 삭제하고 주고받은 투자를 취소합니다.</label>'
                     )
-                    reset = form('reset-club', reset_fields, '이 동아리 초기화')
-                    ratings.append(f'<article><h3>{esc(name)}</h3>{description}<p>입장 코드 <code>{esc(code)}</code></p><strong>{status}</strong>{reset}</article>')
+                    reset = form('reset-club', reset_fields, '이 동아리 초기화 및 삭제')
+                    ratings.append(
+                        f'<article><h3>{esc(name)}</h3>{description}<p>입장 코드 <code>{esc(code)}</code></p>'
+                        f'<strong>{status}</strong>{adjustment}{reset}</article>'
+                    )
                 body = card('동아리별 초기화 및 수익률', ''.join(ratings)) + body
                 body += restart_form(round_id)
             if manager or club:
@@ -350,10 +414,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not is_admin_code and not db.execute('SELECT 1 FROM club WHERE code=?', (code,)).fetchone():
                         raise ValueError('입장 코드를 확인해 주세요.')
                     return self.redirect(cookie=digest(code))
-                if self.path in ('/start', '/finish', '/restart', '/reset-club') and not manager:
+                if self.path in ('/start', '/finish', '/restart', '/reset-club', '/update-rate') and not manager:
                     self.reply(403, page(card('권한 확인', '<p>관리자만 행사를 운영할 수 있습니다.</p><a href="/">돌아가기</a>')))
                     return
-                if self.path in ('/restart', '/reset-club', '/finish', '/invest', '/introduce', '/signup') and field('round') != str(round_id):
+                if self.path in ('/restart', '/reset-club', '/finish', '/invest', '/introduce', '/signup', '/update-rate') and field('round') != str(round_id):
                     raise ValueError('라운드가 변경되었습니다. 현재 행사 화면에서 다시 시도하세요.')
                 if self.path == '/logout':
                     return self.redirect(cookie='')
@@ -372,8 +436,11 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('동아리 이름을 1~80자로 입력해 주세요.')
                     if not 1 <= len(intro) <= 3000:
                         raise ValueError('소개를 1~3000자로 입력해 주세요.')
-                    if signup and db.execute('SELECT 1 FROM club WHERE name=? COLLATE NOCASE', (name,)).fetchone():
-                        raise ValueError('이미 등록된 동아리 이름입니다. 입장 코드를 사용해 주세요.')
+                    if signup:
+                        code = field('code')
+                        if not 1 <= len(code) <= 80:
+                            raise ValueError('입장 코드를 1~80자로 입력해 주세요.')
+                        check_signup_availability(db, name, code, admin)
                     db.rollback()
                     try:
                         rate = assess_projects([intro])[intro]
@@ -385,25 +452,33 @@ class Handler(BaseHTTPRequestHandler):
                     if db.execute('SELECT phase,round_id FROM event').fetchone() != ('live', round_id):
                         raise ValueError('행사 상태가 변경되었습니다. 현재 화면에서 다시 시도하세요.')
                     if signup:
-                        if db.execute('SELECT 1 FROM club WHERE name=? COLLATE NOCASE', (name,)).fetchone():
-                            raise ValueError('이미 등록된 동아리 이름입니다. 입장 코드를 사용해 주세요.')
-                        code = f'{secrets.token_hex(8)}-{name}'
+                        check_signup_availability(db, name, code, admin)
                         db.execute('INSERT INTO club(name,project,code,rate,introduction) VALUES(?,?,?,?,?)',
                                    (name, intro, code, rate, intro))
                         db.commit()
                         return self.redirect(cookie=digest(code))
                     db.execute("UPDATE club SET project=?,rate=?,introduction=? WHERE id=? AND introduction=''",
                                (intro, rate, intro, club[0]))
+                elif self.path == '/update-rate' and manager and phase == 'live':
+                    rate = int(field('rate'))
+                    if not 1 <= rate <= MAX_RETURN_RATE:
+                        raise ValueError(f'수익률은 1~{MAX_RETURN_RATE}% 사이의 정수로 입력해 주세요.')
+                    updated = db.execute("""
+                        UPDATE club SET rate=?
+                        WHERE id=? AND introduction<>'' AND project=introduction AND rate IS NOT NULL
+                    """, (rate, int(field('club_id'))))
+                    if updated.rowcount != 1:
+                        raise ValueError('평가가 완료된 동아리를 선택해 주세요.')
                 elif self.path == '/restart' and manager and phase in ('live', 'ended') and field('confirm') == 'yes':
                     db.execute('DELETE FROM investment')
                     db.execute("UPDATE club SET introduction='', project='', rate=NULL")
                     db.execute("UPDATE event SET phase='live', round_id=round_id+1")
                 elif self.path == '/reset-club' and manager and phase in ('live', 'ended') and field('confirm') == 'yes':
                     target = int(field('club_id'))
-                    updated = db.execute("UPDATE club SET introduction='', project='', rate=NULL WHERE id=?", (target,))
-                    if updated.rowcount != 1:
-                        raise ValueError('초기화할 동아리를 확인해 주세요.')
                     db.execute('DELETE FROM investment WHERE sender=? OR recipient=?', (target, target))
+                    deleted = db.execute('DELETE FROM club WHERE id=?', (target,))
+                    if deleted.rowcount != 1:
+                        raise ValueError('삭제할 동아리를 확인해 주세요.')
                     db.execute('UPDATE event SET round_id=round_id+1 WHERE id=1')
                 elif self.path == '/finish' and manager and phase == 'live' and field('confirm') == 'yes':
                     db.execute("UPDATE event SET phase='ended'")
@@ -445,15 +520,15 @@ if __name__ == '__main__':
         print('운영자 입장 코드:', db.execute('SELECT admin FROM event').fetchone()[0], flush=True)
     port = 8000 if args.port is None else args.port
     try:
-        server = ThreadingHTTPServer((args.host, port), Handler)
+        server = EventServer((args.host, port), Handler)
     except OSError as error:
         if args.port is not None or error.errno != errno.EADDRINUSE:
             raise
-        server = ThreadingHTTPServer((args.host, 0), Handler)
+        server = EventServer((args.host, 0), Handler)
     with server:
         local_host = 'localhost' if args.host == '0.0.0.0' else args.host
         url = f'http://{local_host}:{server.server_port}'
         print(f'서버 시작: {url}', flush=True)
         if args.open_browser:
-            webbrowser.open(f'{url}/login')
+            webbrowser.open(f'{url}/welcome')
         server.serve_forever()
